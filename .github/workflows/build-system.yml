@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
 
     env:
+      CCACHE_VERSION: 4.14.4
       CCACHE_MAXSIZE: 256M
       CCACHE_COMPILERCHECK: content
 
@@ -23,9 +24,18 @@ jobs:
           persist-credentials: false
 
       - name: Install ccache
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ccache
+          asset="ccache-${CCACHE_VERSION}-linux-x86_64-musl-static.tar.xz"
+          archive="$RUNNER_TEMP/$asset"
+          bin_dir="$RUNNER_TEMP/ccache-bin"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/ccache/ccache/releases/download/v${CCACHE_VERSION}/$asset" \
+            --output "$archive"
+          printf '%s  %s\n' 'fd8e69ccb112308b60e4d2af96dab4f862f92118d115a10510bd6bfd8f52285b' "$archive" | sha256sum --check
+          mkdir -p "$bin_dir"
+          tar -xf "$archive" -C "$bin_dir" --strip-components=1
+          printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
 
       - name: Prepare build caches
         id: cache-inputs
@@ -61,8 +71,8 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ccache-ubuntu-24.04-${{ runner.arch }}-${{ steps.cache-inputs.outputs.toolchain }}-${{ github.sha }}
-          restore-keys: ccache-ubuntu-24.04-${{ runner.arch }}-${{ steps.cache-inputs.outputs.toolchain }}-
+          key: ccache-${{ env.CCACHE_VERSION }}-ubuntu-24.04-${{ runner.arch }}-${{ steps.cache-inputs.outputs.toolchain }}-${{ github.sha }}
+          restore-keys: ccache-${{ env.CCACHE_VERSION }}-ubuntu-24.04-${{ runner.arch }}-${{ steps.cache-inputs.outputs.toolchain }}-
 
       - name: Configure CMake
         run: |
