@@ -26,9 +26,13 @@ install:
   - ps: |
       $manifest = Get-Content .github/vcpkg.json -Raw | ConvertFrom-Json
       $baseline = $manifest.'builtin-baseline'
-      git -C $env:VCPKG_ROOT fetch --depth 1 origin $baseline
+      $shallow = git -C $env:VCPKG_ROOT rev-parse --is-shallow-repository
       if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      git -C $env:VCPKG_ROOT checkout --detach FETCH_HEAD
+      $fetchOptions = @('--quiet')
+      if ($shallow -eq 'true') { $fetchOptions += '--unshallow' }
+      git -C $env:VCPKG_ROOT fetch @fetchOptions origin $baseline
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      git -C $env:VCPKG_ROOT checkout --quiet --detach FETCH_HEAD
       if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   - cmd: call "%VCPKG_ROOT%\bootstrap-vcpkg.bat" -disableMetrics
 

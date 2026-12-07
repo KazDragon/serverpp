@@ -42,7 +42,8 @@ jobs:
           baseline="$(jq -er '."builtin-baseline"' .github/vcpkg.json)"
           git init "$VCPKG_ROOT"
           git -C "$VCPKG_ROOT" remote add origin https://github.com/microsoft/vcpkg.git
-          git -C "$VCPKG_ROOT" fetch --depth 1 origin "$baseline"
+          # Versioned ports can refer to trees from earlier commits.
+          git -C "$VCPKG_ROOT" fetch origin "$baseline"
           git -C "$VCPKG_ROOT" checkout --detach FETCH_HEAD
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 
