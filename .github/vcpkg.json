@@ -1,0 +1,10 @@
+{
+  "builtin-baseline": "58950f88544e4637524dbd6a01d0317cf4cb77fc",
+  "dependencies": [
+    "boost-asio",
+    {
+      "name": "boost-range",
+      "platform": "windows"
+    }
+  ]
+}

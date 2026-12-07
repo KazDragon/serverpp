@@ -6,10 +6,6 @@ branches:
   only:
     - master
 
-build:
-  parallel: true
-  verbosity: detailed
-
 configuration:
   - Debug
   - Release
@@ -18,34 +14,24 @@ environment:
   APPVEYOR_SAVE_CACHE_ON_ERROR: true
   VCPKG_ROOT: C:\Tools\vcpkg
   VCPKG_DEFAULT_BINARY_CACHE: C:\Tools\vcpkg\archives
-  CMAKE_BUILD_PARALLEL_LEVEL: 4
-
   matrix:
     - platform: x64
 
 cache:
-  - C:\Tools\vcpkg\installed
-  - C:\Tools\vcpkg\downloads
-  - C:\Tools\vcpkg\archives
-
-init:
-  - echo Appveyor Image = %APPVEYOR_BUILD_WORKER_IMAGE%
-  - if "%APPVEYOR_BUILD_WORKER_IMAGE%"=="Visual Studio 2019" ( set "generator=Visual Studio 16 2019" && set "toolset=v142" )
-  - echo Generator = %generator%
+  - C:\Tools\vcpkg\archives -> .github\vcpkg.json
+  - C:\Tools\vcpkg\downloads -> .github\vcpkg.json
 
 install:
-  - cd %VCPKG_ROOT%
-  - if not exist "%VCPKG_DEFAULT_BINARY_CACHE%" mkdir "%VCPKG_DEFAULT_BINARY_CACHE%"
-  - if not exist "%VCPKG_ROOT%\downloads" mkdir "%VCPKG_ROOT%\downloads"
-  - git fetch --tags --prune
-  - git checkout 58950f88544e4637524dbd6a01d0317cf4cb77fc
-  - .\bootstrap-vcpkg.bat
-  - cd %appveyor_build_folder%
-  - call "%VCPKG_ROOT%\vcpkg" install boost-asio:%platform%-windows
-  - call "%VCPKG_ROOT%\vcpkg" install boost-range:%platform%-windows
+  - cmd: if not exist "%VCPKG_DEFAULT_BINARY_CACHE%" mkdir "%VCPKG_DEFAULT_BINARY_CACHE%"
+  - ps: |
+      $manifest = Get-Content .github/vcpkg.json -Raw | ConvertFrom-Json
+      $baseline = $manifest.'builtin-baseline'
+      git -C $env:VCPKG_ROOT fetch --depth 1 origin $baseline
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      git -C $env:VCPKG_ROOT checkout --detach FETCH_HEAD
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  - cmd: call "%VCPKG_ROOT%\bootstrap-vcpkg.bat" -disableMetrics
 
 build_script:
-  - mkdir build
-  - cd build
-  - cmake -G "%generator%" -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake  ..
-  - cmake --build . --config %configuration% -- /m
+  - cmd: cmake -S . -B build -G "Visual Studio 16 2019" -A %platform% "-DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_MANIFEST_DIR=%APPVEYOR_BUILD_FOLDER%/.github" -DVCPKG_TARGET_TRIPLET=%platform%-windows
+  - cmd: cmake --build build --config %CONFIGURATION% --parallel 4

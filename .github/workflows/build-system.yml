@@ -5,49 +5,65 @@ on:
   push:
     branches: master
 
+permissions:
+  contents: read
+
 jobs:
   build:
-    runs-on: ubuntu-latest
-
-    strategy:
-      matrix:
-        include:
-          - build_type: Debug
-          - build_type: Release
-
-    env:
-      BUILD_TYPE: ${{ matrix.build_type }}
+    runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Setup vcpkg (with binary caching)
-        uses: lukka/run-vcpkg@v11
-        with:
-          runVcpkgInstall: false
-          vcpkgDirectory: "${{ github.workspace }}/.vcpkg"
-          vcpkgGitCommitId: "58950f88544e4637524dbd6a01d0317cf4cb77fc"
-
-      - name: Install dependencies
+      - name: Prepare vcpkg cache
+        id: cache-inputs
         shell: bash
-        run: $VCPKG_ROOT/vcpkg install boost-asio
+        run: |
+          cache_dir="$RUNNER_TEMP/vcpkg-archives"
+          mkdir -p "$cache_dir"
+          printf 'VCPKG_DEFAULT_BINARY_CACHE=%s\n' "$cache_dir" >> "$GITHUB_ENV"
+          printf 'VCPKG_ROOT=%s\n' "$RUNNER_TEMP/serverpp-vcpkg" >> "$GITHUB_ENV"
+          toolchain=$({ cc --version && c++ --version && cmake --version; } | sha256sum | cut -d ' ' -f 1)
+          printf 'toolchain=%s\n' "$toolchain" >> "$GITHUB_OUTPUT"
 
-      - name: Create Build Environment
-        run: cmake -E make_directory ${{runner.workspace}}/serverpp/build
+      - name: Restore vcpkg binary packages
+        id: vcpkg-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-ubuntu-24.04-${{ runner.arch }}-${{ steps.cache-inputs.outputs.toolchain }}-${{ hashFiles('.github/vcpkg.json') }}
+          restore-keys: vcpkg-ubuntu-24.04-${{ runner.arch }}-${{ steps.cache-inputs.outputs.toolchain }}-
+
+      - name: Bootstrap vcpkg at the manifest baseline
+        run: |
+          baseline="$(jq -er '."builtin-baseline"' .github/vcpkg.json)"
+          git init "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" remote add origin https://github.com/microsoft/vcpkg.git
+          git -C "$VCPKG_ROOT" fetch --depth 1 origin "$baseline"
+          git -C "$VCPKG_ROOT" checkout --detach FETCH_HEAD
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 
       - name: Configure CMake
-        shell: bash
-        working-directory: ${{runner.workspace}}/serverpp/build
-        run: cmake .. -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DCMAKE_TOOLCHAIN_FILE=$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake
+        run: |
+          cmake -S . -B build -G "Ninja Multi-Config" \
+            -DCMAKE_CONFIGURATION_TYPES="Debug;Release" \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_MANIFEST_DIR="$GITHUB_WORKSPACE/.github"
 
-      - name: Build
-        shell: bash
-        working-directory: ${{runner.workspace}}/serverpp/build
-        run: cmake --build . --config $BUILD_TYPE
+      - name: Save vcpkg binary packages
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
-      - name: Test
-        working-directory: ${{runner.workspace}}/serverpp/build
+      - name: Build and test Debug and Release
         shell: bash
-        run: ctest -C $BUILD_TYPE --output-on-failure
+        run: |
+          for config in Debug Release; do
+            cmake --build build --config "$config"
+            ctest --test-dir build -C "$config" --output-on-failure
+          done
