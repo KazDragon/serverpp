@@ -12,13 +12,22 @@ jobs:
   build:
     runs-on: ubuntu-24.04
 
+    env:
+      CCACHE_MAXSIZE: 256M
+      CCACHE_COMPILERCHECK: content
+
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Prepare vcpkg cache
+      - name: Install ccache
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ccache
+
+      - name: Prepare build caches
         id: cache-inputs
         shell: bash
         run: |
@@ -26,6 +35,7 @@ jobs:
           mkdir -p "$cache_dir"
           printf 'VCPKG_DEFAULT_BINARY_CACHE=%s\n' "$cache_dir" >> "$GITHUB_ENV"
           printf 'VCPKG_ROOT=%s\n' "$RUNNER_TEMP/serverpp-vcpkg" >> "$GITHUB_ENV"
+          printf 'CCACHE_DIR=%s\n' "$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
           toolchain=$({ cc --version && c++ --version && cmake --version; } | sha256sum | cut -d ' ' -f 1)
           printf 'toolchain=%s\n' "$toolchain" >> "$GITHUB_OUTPUT"
 
@@ -47,10 +57,19 @@ jobs:
           git -C "$VCPKG_ROOT" checkout --detach FETCH_HEAD
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 
+      - name: Restore compiler cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-ubuntu-24.04-${{ runner.arch }}-${{ steps.cache-inputs.outputs.toolchain }}-${{ github.sha }}
+          restore-keys: ccache-ubuntu-24.04-${{ runner.arch }}-${{ steps.cache-inputs.outputs.toolchain }}-
+
       - name: Configure CMake
         run: |
           cmake -S . -B build -G "Ninja Multi-Config" \
             -DCMAKE_CONFIGURATION_TYPES="Debug;Release" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_MANIFEST_DIR="$GITHUB_WORKSPACE/.github"
 
@@ -64,7 +83,12 @@ jobs:
       - name: Build and test Debug and Release
         shell: bash
         run: |
+          ccache --zero-stats
           for config in Debug Release; do
             cmake --build build --config "$config"
             ctest --test-dir build -C "$config" --output-on-failure
           done
+
+      - name: Show compiler cache statistics
+        if: always()
+        run: ccache --show-stats
